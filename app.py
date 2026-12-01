@@ -5,6 +5,7 @@ Ejecutar localmente:  streamlit run app.py
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -54,8 +55,19 @@ def fmt(v: float, dec: int = 1, signo: bool = False) -> str:
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-@st.cache_resource(show_spinner=False)
-def cargar_motor(texto_artefacto: str) -> Motor:
+def version_codigo() -> str:
+    """Huella del código del motor: al actualizar core/*.py se invalida la caché y se crea un motor nuevo."""
+    h = hashlib.md5()
+    for f in sorted((RAIZ / "core").glob("*.py")):
+        h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+VERSION_CODIGO = version_codigo()
+
+
+@st.cache_resource(show_spinner=False, max_entries=2)
+def cargar_motor(texto_artefacto: str, version: str) -> Motor:
     return Motor(json.loads(texto_artefacto))
 
 
@@ -132,7 +144,7 @@ with st.sidebar:
 
 # ---------------------------------------------------------------- preparación
 try:
-    motor = cargar_motor(texto_artefacto())
+    motor = cargar_motor(texto_artefacto(), VERSION_CODIGO)
 except FileNotFoundError:
     st.error("Falta el archivo del modelo (modelo/artefacto_modelo.json). Entrénalo con entrenar_modelo.py o desde la barra lateral.")
     st.stop()
@@ -414,7 +426,7 @@ with tabs[4]:
     secundarios = o3.checkbox("Incluir señales secundarias", value=False,
                               help="Agrega tags con evidencia menor (estabilidad 0,4 a 0,6 o q < 0,10).")
     lente = lente_txt.lower()
-    plan, nueva = calcular_plan(motor, clave_modelo, entrada, ctx_tuple, tuple(pesos.items()), k_cambios, lente,
+    plan, nueva = calcular_plan(motor, clave_modelo + VERSION_CODIGO, entrada, ctx_tuple, tuple(pesos.items()), k_cambios, lente,
                                 secundarios)
     if plan.empty:
         st.success("Con los criterios seleccionados no hay cambios que mejoren el puntaje ponderado.")
