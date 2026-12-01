@@ -1,0 +1,6 @@
+# Planillas fuente: no se suben al repositorio
+datos_privados/
+*.xlsx
+__pycache__/
+.pytest_cache/
+.venv/
