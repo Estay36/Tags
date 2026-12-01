@@ -12,7 +12,7 @@ def test_app_carga_sin_errores():
     at.run()
     assert not at.exception
     assert not at.error
-    assert any(m.label == "Creatives KPI" for m in at.metric)
+    assert any(m.label.startswith("Creatives KPI") for m in at.metric)
 
 
 def test_simulador_y_plan():

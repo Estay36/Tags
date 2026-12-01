@@ -166,26 +166,21 @@ tabs = st.tabs(["Resumen", "Creatives KPIs", "Composición", "Simulador", "Plan 
 with tabs[0]:
     cols = st.columns(4)
     for col, (p, k) in zip(cols, kpis.iterrows()):
-        dec = PILARES[p]["decimales"]
-        if k["usa_tags"]:
-            pie = f"Modelo con tags  |  R² fuera de muestra {fmt(k['r2_oos'], 2)} (marca y contexto {fmt(k['r2_controles'], 2)})"
-        else:
-            pie = "Modelo de marca y contexto: los tags no mejoran la predicción de este pilar"
-        vs_marca = fmt(k["valor"] - k["media_marca"], dec, signo=True) if np.isfinite(k["media_marca"]) else "s/i"
+        vs_marca = (fmt(k["pct"] - k["pct_media_marca"], 0, signo=True) + " pts"
+                    if np.isfinite(k["pct_media_marca"]) else "s/i")
         col.markdown(f"""
 <div class="kpi">
   <div class="kpi-t">{p}</div>
-  <div class="kpi-v">{fmt(k['valor'], dec)} <span>{PILARES[p]['unidad']}</span></div>
-  <div class="kpi-s">Intervalo 80%: {fmt(k['li'], dec)} a {fmt(k['ls'], dec)}</div>
-  <div class="kpi-r"><span>Percentil Kantar estimado</span><b>{fmt(k['percentil_kantar'], 0)}</b></div>
+  <div class="kpi-v">{fmt(k['pct'], 0)} <span>percentil</span></div>
+  <div class="kpi-s">Rango probable (80%): {fmt(k['pct_li'], 0)} a {fmt(k['pct_ls'], 0)}</div>
   <div class="kpi-r"><span>Probabilidad de superar P{umbral}</span><b>{fmt(k['prob_umbral'] * 100, 0)}%</b></div>
   <div class="kpi-r"><span>Frente al promedio de {marca}</span><b>{vs_marca}</b></div>
-  <div class="kpi-r"><span>Señal de evidencia</span><b>{fmt(k['senal_evidencia_std'], 2, True)} DE</b></div>
-  <div class="kpi-f">{pie}</div>
+  <div class="kpi-r"><span>Mediana histórica CCU</span><b>{fmt(k['pct_p50_hist'], 0)}</b></div>
+  <div class="kpi-r"><span>Señal de los tags</span><b>{k['senal_txt']}</b></div>
 </div>""", unsafe_allow_html=True)
-    st.caption("Creatives KPIs: valor esperado de cada pilar dados los tags, la marca y el contexto del test. El intervalo "
-               "se construye con errores de predicción fuera de muestra. La señal de evidencia suma los efectos "
-               "robustos y estables de los tags frente a una pieza promedio, en desviaciones estándar (DE) del pilar.")
+    st.caption("Creatives KPIs: percentil Kantar esperado de cada pilar (0 a 100), dados los tags, la marca y el contexto "
+               "del test. La señal de los tags resume si los elementos con respaldo estadístico juegan a favor o en contra "
+               "frente a una pieza promedio.")
 
     c1, c2 = st.columns([1.15, 1])
     with c1:
@@ -194,16 +189,19 @@ with tabs[0]:
     with c2:
         st.markdown("#### Alertas y fortalezas")
         al = motor.alertas(pieza)
+        if not al.empty:
+            al = al[al["efecto_pct"].abs() >= 1]   # se omiten efectos menores a 1 punto de percentil
         if al.empty:
             st.info("La pieza no activa reglas de evidencia robusta o estable.")
         else:
             html = ""
             for _, a in al.iterrows():
                 clase = "p-alerta" if a["tipo"] == "Alerta" else "p-fortaleza"
-                efecto = fmt(a["efecto"], PILARES[a["pilar"]]["decimales"] + 1, True)
+                efecto = fmt(a["efecto_pct"], 0, True)
+                alcance = " al pasar del p25 al p75 del histórico" if a["continuo"] else ""
                 html += (f"<div class='item'><span class='pill {clase}'>{a['tipo']}</span><b>{a['etiqueta']}</b> "
-                         f"en {a['pilar']}<br><small>La pieza lo tiene {a['estado']}. Efecto estimado {efecto} "
-                         f"{PILARES[a['pilar']]['unidad']} (evidencia {a['nivel'].lower()}).</small></div>")
+                         f"en {a['pilar']}<br><small>La pieza lo tiene {a['estado']}. Efecto estimado{alcance}: "
+                         f"{efecto} puntos de percentil (evidencia {a['nivel'].lower()}).</small></div>")
             st.markdown(html, unsafe_allow_html=True)
 
     c3, c4 = st.columns(2)
@@ -217,8 +215,8 @@ with tabs[0]:
         st.markdown("#### Dónde gana y dónde pierde la pieza")
         st.plotly_chart(gf.heatmap_categorias(motor.matriz_categoria_pilar(pieza, "evidencia")),
                         width="stretch", config={"displayModeBar": False})
-        st.caption("Aporte de cada categoría a cada pilar frente a una pieza promedio, según los efectos de los tags con "
-                   "evidencia estadística (DE del pilar). Azul suma, rojo resta.")
+        st.caption("Aporte de cada categoría a cada pilar frente a una pieza promedio, en puntos de percentil Kantar, según "
+                   "los tags con evidencia estadística. Azul suma, rojo resta.")
 
 
 # ================================================================ 2. Creatives KPIs (detalle)
@@ -229,54 +227,54 @@ with tabs[1]:
     dec = PILARES[p]["decimales"]
     st.markdown(f"**{p}.** {PILARES[p]['descripcion']}")
     a, b, c, d = st.columns(4)
-    a.metric("Creatives KPI", f"{fmt(k['valor'], dec)} {PILARES[p]['unidad']}")
-    b.metric("Percentil Kantar estimado", fmt(k["percentil_kantar"], 0))
-    c.metric("Percentil en el histórico CCU", fmt(k["percentil_historico"], 0))
+    a.metric("Creatives KPI (percentil Kantar)", fmt(k["pct"], 0))
+    b.metric("Rango probable (80%)", f"{fmt(k['pct_li'], 0)} a {fmt(k['pct_ls'], 0)}")
+    c.metric("Posición entre las piezas CCU", f"{fmt(k['percentil_historico'], 0)} de 100")
     d.metric(f"Probabilidad de superar P{umbral}", f"{fmt(k['prob_umbral'] * 100, 0)}%")
 
     c1, c2 = st.columns(2)
     with c1:
         st.markdown("#### Descomposición (lente predictiva)")
-        base, aportes, ctx_aporte = motor.contribuciones(p, pieza)
-        etiquetas = {t: etiqueta(t) for t in aportes.index}
-        st.plotly_chart(gf.waterfall(p, base, ctx_aporte, aportes, etiquetas), width="stretch",
+        st.plotly_chart(gf.waterfall(p, motor.contribuciones_pct(p, pieza)), width="stretch",
                         config={"displayModeBar": False})
         if not k["usa_tags"]:
             st.caption("En este pilar el modelo validado fuera de muestra no incluye tags: el valor depende de la marca y "
                        "del contexto del test. Usa la lente de evidencia para ver qué tags se asocian al pilar.")
         else:
-            st.caption("Aporte de cada tag frente a la pieza promedio del histórico, con los coeficientes del modelo de "
-                       "predicción (Lasso con controles).")
+            st.caption("Cómo se llega desde una pieza promedio al Creatives KPI: aporte de la marca y el contexto, y luego de "
+                       "cada tag, en puntos de percentil Kantar.")
     with c2:
         st.markdown("#### Tags con evidencia (lente de evidencia)")
         ev = motor.tabla_evidencia(p, pieza, max_nivel=4)
         ev = ev[ev["efecto"].notna()].copy()
-        ev["aporte"] = ev["efecto"] * (ev["valor_pieza"] - motor.x_media.reindex(ev.index))
+        ev["aporte"] = [motor.delta_pct(p, e * (v - motor.x_media[t]))
+                        for t, e, v in zip(ev.index, ev["efecto"], ev["valor_pieza"])]
         if ev.empty:
             st.info("No hay tags con evidencia para este pilar.")
         else:
-            st.plotly_chart(gf.barras_evidencia(ev, f"Aporte frente a la pieza promedio ({PILARES[p]['unidad']})"),
+            st.plotly_chart(gf.barras_evidencia(ev, "Puntos de percentil frente a la pieza promedio"),
                             width="stretch", config={"displayModeBar": False})
-            st.caption("Efectos de post-double-selection. Barras sólidas: evidencia robusta o estable; translúcidas: "
-                       "señales secundarias o significativas con estabilidad media.")
+            st.caption("Barras sólidas: evidencia robusta o estable; translúcidas: señales secundarias.")
 
     st.markdown("#### Distribución esperada frente al histórico")
-    muestras = np.clip(k["valor"] + m["residuos"], *PILARES[p]["rango"])
-    st.plotly_chart(gf.distribucion_pilar(p, k["valor"], muestras, motor.kpis[p].dropna()), width="stretch",
+    muestras = motor.percentil_kantar(p, np.clip(k["valor"] + m["residuos"], *PILARES[p]["rango"]))
+    st.plotly_chart(gf.distribucion_pilar(p, k["pct"], muestras, motor.percentiles_h[p].dropna()), width="stretch",
                     config={"displayModeBar": False})
 
     st.markdown("#### Evidencia estadística por tag")
+    st.caption("Efecto en puntos de percentil en torno a una pieza típica: para tags de presencia, tenerlo frente a no "
+               "tenerlo; para tags numéricos, pasar del p25 al p75 del histórico.")
     tabla = motor.tabla_evidencia(p, pieza, max_nivel=4)
     vista = pd.DataFrame({
         "Tag": tabla["etiqueta"], "Categoría": tabla["categoria"], "Evidencia": tabla["nivel_txt"],
-        "Estabilidad": tabla["estabilidad"], "Efecto": tabla["efecto"], "p": tabla["p"], "q (FDR)": tabla["q"],
-        "Efecto (DE)": tabla["efecto_std"], "Valor en la pieza": tabla["valor_pieza"],
+        "Estabilidad": tabla["estabilidad"],
+        "Efecto (pts de percentil)": [motor.efecto_pct(p, t, e) for t, e in zip(tabla.index, tabla["efecto"])],
+        "p": tabla["p"], "q (FDR)": tabla["q"], "Valor en la pieza": tabla["valor_pieza"],
     })
     st.dataframe(vista, hide_index=True, width="stretch", column_config={
         "Estabilidad": st.column_config.ProgressColumn(format="%.2f", min_value=0, max_value=1),
-        "Efecto": st.column_config.NumberColumn(format="%.3f"), "p": st.column_config.NumberColumn(format="%.3f"),
-        "q (FDR)": st.column_config.NumberColumn(format="%.3f"),
-        "Efecto (DE)": st.column_config.NumberColumn(format="%.2f"),
+        "Efecto (pts de percentil)": st.column_config.NumberColumn(format="%+.1f"),
+        "p": st.column_config.NumberColumn(format="%.3f"), "q (FDR)": st.column_config.NumberColumn(format="%.3f"),
         "Valor en la pieza": st.column_config.NumberColumn(format="%g")})
 
 
@@ -322,8 +320,8 @@ with tabs[2]:
             m2.metric("Intensidad de la categoría", fmt(inten.loc[cat, "pieza"], 0),
                       f"percentil {fmt(inten.loc[cat, 'percentil'], 0)} del histórico", delta_color="off")
             aporte = matriz_ev.loc[cat]
-            m3.markdown("<div style='font-size:0.875rem;margin-bottom:4px'>Aporte a Creatives KPIs (evidencia, DE)</div>"
-                        + "".join(f"<div class='kpi-r'><span>{pp}</span><b>{fmt(v, 2, True)}</b></div>"
+            m3.markdown("<div style='font-size:0.875rem;margin-bottom:4px'>Aporte a Creatives KPIs (puntos de percentil)</div>"
+                        + "".join(f"<div class='kpi-r'><span>{pp}</span><b>{fmt(v, 1, True)}</b></div>"
                                   for pp, v in aporte.items()), unsafe_allow_html=True)
             if not binarios.empty:
                 st.plotly_chart(gf.dot_binarios(binarios), width="stretch", config={"displayModeBar": False},
@@ -390,13 +388,11 @@ with tabs[3]:
             kn = motor.creatives_kpis(nueva, umbral)
             filas = []
             for p_ in PILARES:
-                d_ = PILARES[p_]["decimales"]
-                ev_val = np.clip(kpis.loc[p_, "valor"] + imp.loc[p_, "delta_evidencia"], *PILARES[p_]["rango"])
-                filas.append({"Pilar": p_, "Actual": fmt(kpis.loc[p_, "valor"], d_),
-                              "Predictiva": fmt(kn.loc[p_, "valor"], d_),
-                              "Evidencia": fmt(ev_val, d_),
-                              "Percentil Kantar (evidencia)": fmt(float(motor.percentil_kantar(p_, ev_val)), 0)})
+                filas.append({"Pilar": p_, "Actual": fmt(kpis.loc[p_, "pct"], 0),
+                              "Simulado (predictiva)": fmt(kn.loc[p_, "pct"], 0),
+                              "Simulado (evidencia)": fmt(kpis.loc[p_, "pct"] + imp.loc[p_, "delta_evidencia_pct"], 0)})
             st.dataframe(pd.DataFrame(filas), hide_index=True, width="stretch")
+            st.caption("Valores en percentil Kantar.")
             implicados = {k_: v_ for k_, v_ in nueva.crudo.items() if pieza.crudo.get(k_) != v_ and k_ not in cambios}
             if implicados:
                 st.caption("Ajustes lógicos aplicados automáticamente: " + ", ".join(
@@ -426,12 +422,13 @@ with tabs[4]:
         vista = plan[["paso", "etiqueta", "categoria", "desde", "hacia"] + [f"Δ {p_}" for p_ in PILARES]].rename(
             columns={"paso": "Paso", "etiqueta": "Tag", "categoria": "Categoría", "desde": "Actual", "hacia": "Propuesto"})
         st.dataframe(vista, hide_index=True, width="stretch",
-                     column_config={f"Δ {p_}": st.column_config.NumberColumn(format="%+.3f") for p_ in PILARES})
+                     column_config={f"Δ {p_}": st.column_config.NumberColumn(format="%+.1f") for p_ in PILARES})
         imp_total = motor.impacto_cambio(pieza, nueva, (1, 2, 3, 4) if secundarios else (1, 2))
-        col_d = "delta_predictivo" if lente == "predictiva" else "delta_evidencia"
-        antes = pd.Series({p_: kpis.loc[p_, "percentil_kantar"] for p_ in PILARES})
-        despues = pd.Series({p_: float(motor.percentil_kantar(p_, np.clip(kpis.loc[p_, "valor"] + imp_total.loc[p_, col_d],
-                                                                         *PILARES[p_]["rango"]))) for p_ in PILARES})
+        cols_d = {"predictiva": ["delta_predictivo_pct"], "evidencia": ["delta_evidencia_pct"],
+                  "combinada": ["delta_predictivo_pct", "delta_evidencia_pct"]}[lente]
+        antes = kpis["pct"]
+        despues = pd.Series({p_: float(np.clip(kpis.loc[p_, "pct"] + imp_total.loc[p_, cols_d].mean(), 0, 100))
+                             for p_ in PILARES})
         c1, c2 = st.columns([1.2, 1])
         with c1:
             st.plotly_chart(gf.dumbbell_plan(antes, despues, "Percentil Kantar estimado"), width="stretch",
@@ -439,7 +436,7 @@ with tabs[4]:
         with c2:
             st.markdown("**Cómo leer el plan**")
             st.markdown(
-                "- Las columnas Δ están en las unidades de cada pilar.\n"
+                "- Las columnas Δ indican cuántos puntos de percentil Kantar gana o pierde cada pilar en ese paso.\n"
                 "- La lente de evidencia usa solo efectos con respaldo estadístico; la predictiva usa el modelo validado "
                 "fuera de muestra, que en Power y Message no incluye tags.\n"
                 "- Son asociaciones estimadas con piezas históricas de CCU, no efectos causales garantizados: úsalas para "
@@ -476,17 +473,14 @@ with tabs[5]:
             columns={"ad_name": "Pieza", "marca": "Marca", "fecha": "Fecha", "similitud": "Similitud"}),
             hide_index=True, width="stretch",
             column_config={"Similitud": st.column_config.ProgressColumn(format="%.0f", min_value=0, max_value=100),
-                           "Impact": st.column_config.NumberColumn(format="%.0f"),
-                           "Power": st.column_config.NumberColumn(format="%.0f"),
-                           "Message": st.column_config.NumberColumn(format="%.2f"),
-                           "Persuasion": st.column_config.NumberColumn(format="%.2f")})
+                           **{p_: st.column_config.NumberColumn(format="%.0f") for p_ in PILARES}})
     comp_vec = pd.DataFrame({
-        "Creatives KPI": [fmt(kpis.loc[p_, "valor"], PILARES[p_]["decimales"]) for p_ in PILARES],
-        "Promedio de las piezas parecidas": [fmt(vec[p_].mean(), PILARES[p_]["decimales"]) for p_ in PILARES],
+        "Creatives KPI": [fmt(kpis.loc[p_, "pct"], 0) for p_ in PILARES],
+        "Resultado real promedio de las piezas parecidas": [fmt(vec[p_].mean(), 0) for p_ in PILARES],
     }, index=list(PILARES))
     st.dataframe(comp_vec.T, width="stretch")
-    st.caption("Similitud por distancia euclidiana sobre los tags estandarizados. El promedio de las piezas parecidas es "
-               "una estimación no paramétrica que sirve para contrastar el modelo.")
+    st.caption("Resultados en percentil Kantar. La similitud se calcula sobre los tags. El promedio de las piezas parecidas "
+               "sirve para contrastar el Creatives KPI con casos reales.")
 
     st.markdown("#### Mapa creativo del histórico")
     kpi_color = st.selectbox("Colorear por", list(PILARES), key="pca_kpi")
@@ -517,8 +511,10 @@ with tabs[6]:
 4. **Evidencia por tag.** Selección por estabilidad (500 submuestras de la mitad de los Job Numbers) y efectos por
    post-double-selection con errores estándar agrupados. Niveles: robusto (estabilidad ≥ 0,6 y p < 0,05), estable
    (estabilidad ≥ 0,6), significativo (q < 0,10) y secundario (estabilidad 0,4 a 0,6 y p < 0,05).
-5. **Incertidumbre.** El intervalo y la probabilidad de superar el umbral usan la distribución de errores fuera de
-   muestra. El percentil Kantar estimado proviene de una regresión isotónica entre puntaje y percentil observados.
+5. **Escala.** Los modelos se estiman sobre los puntajes Kantar y se presentan en percentil Kantar (0 a 100), mediante
+   una regresión isotónica entre puntaje y percentil observados en la base. Power ya viene en escala 0 a 100.
+6. **Incertidumbre.** El intervalo y la probabilidad de superar el umbral usan la distribución de errores fuera de
+   muestra.
 """)
     filas = []
     for p_, m_ in motor.modelos.items():

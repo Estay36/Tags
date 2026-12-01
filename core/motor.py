@@ -112,6 +112,29 @@ class Motor:
         mapa = self.modelos[p]["mapa"]
         return np.interp(valor, mapa["x"], mapa["y"])
 
+    def pct(self, p: str, valor: float) -> float:
+        """Puntaje bruto -> percentil Kantar estimado (0 a 100)."""
+        lo, hi = PILARES[p]["rango"]
+        return float(self.percentil_kantar(p, np.clip(valor, lo, hi)))
+
+    def delta_pct(self, p: str, delta: float, base: float | None = None) -> float:
+        """Cambio en puntos de percentil Kantar al sumar 'delta' (escala bruta) a 'base' (por defecto, la media)."""
+        base = self.modelos[p]["media_y"] if base is None else base
+        return self.pct(p, base + delta) - self.pct(p, base)
+
+    def efecto_pct(self, p: str, tag: str, efecto: float) -> float:
+        """Efecto de un tag en puntos de percentil en torno a una pieza típica.
+
+        Binarios: presencia frente a ausencia. Continuos: pasar del p25 al p75 del histórico.
+        """
+        if pd.isna(efecto):
+            return np.nan
+        serie = self.Xh[tag]
+        if set(serie.unique()) <= {0.0, 1.0}:
+            return self.delta_pct(p, efecto)
+        rango = float(serie.quantile(0.75) - serie.quantile(0.25))
+        return self.delta_pct(p, efecto * rango)
+
     def delta_evidencia(self, p: str, x: pd.Series, niveles=(1, 2)) -> pd.Series:
         """Aporte de cada tag con evidencia frente a la pieza promedio, usando efectos de post-double-selection."""
         ev = self.modelos[p]["evidencia"]
@@ -132,7 +155,16 @@ class Motor:
             info = m["info"]
             r2 = info["r2_oos"][info["modelo_elegido"]]["r2"]
             ev_delta = self.delta_evidencia(p, pieza.x).sum()
+            hist_pct = self.percentiles_h[p].dropna()
+            pct_marca = self.percentiles_h.loc[self.meta["marca"] == marca, p].dropna()
+            senal = ev_delta / m["sd_y"]
             filas.append({
+                "pct": float(self.percentil_kantar(p, valor)),
+                "pct_li": float(np.quantile(pk, a)), "pct_ls": float(np.quantile(pk, 1 - a)),
+                "pct_p10_hist": float(hist_pct.quantile(0.1)), "pct_p50_hist": float(hist_pct.median()),
+                "pct_p90_hist": float(hist_pct.quantile(0.9)),
+                "pct_media_marca": float(pct_marca.mean()) if len(pct_marca) >= 3 else np.nan,
+                "senal_txt": "Favorable" if senal > 0.25 else ("Desfavorable" if senal < -0.25 else "Neutra"),
                 "pilar": p, "valor": valor,
                 "li": float(np.quantile(muestras, a)), "ls": float(np.quantile(muestras, 1 - a)),
                 "percentil_kantar": float(self.percentil_kantar(p, valor)),
@@ -158,16 +190,35 @@ class Motor:
         contexto = float((pieza.c.reindex(m["delta"].index) - self.c_media.reindex(m["delta"].index)) @ m["delta"])
         return base, aportes, contexto
 
-    def matriz_categoria_pilar(self, pieza: Pieza, lente: str = "evidencia") -> pd.DataFrame:
-        """Aporte agregado por categoría y pilar, en desviaciones estándar del pilar."""
+    def contribuciones_pct(self, p: str, pieza: Pieza, top: int = 8) -> list[tuple[str, float, str]]:
+        """Cascada en puntos de percentil: se acumulan los aportes brutos y cada paso se mide en percentil.
+
+        Devuelve (etiqueta, valor, medida) con medida 'absolute', 'relative' o 'total'.
+        """
+        base, aportes, ctx = self.contribuciones(p, pieza)
+        orden = aportes.reindex(aportes.abs().sort_values(ascending=False).index)
+        pasos = [("Marca y contexto", ctx)] + [(etiqueta(t), v) for t, v in orden.head(top).items()]
+        resto = float(orden.iloc[top:].sum())
+        if abs(resto) > 1e-9:
+            pasos.append(("Otros tags", resto))
+        acumulado = base
+        salida = [("Pieza promedio", self.pct(p, base), "absolute")]
+        for nombre, v in pasos:
+            salida.append((nombre, self.pct(p, acumulado + v) - self.pct(p, acumulado), "relative"))
+            acumulado += v
+        salida.append(("Creatives KPI", self.pct(p, acumulado), "total"))
+        return salida
+
+    def matriz_categoria_pilar(self, pieza: Pieza, lente: str = "evidencia", unidad: str = "pct") -> pd.DataFrame:
+        """Aporte agregado por categoría y pilar frente a una pieza promedio (puntos de percentil o DE)."""
         out = {}
         for p, m in self.modelos.items():
             if lente == "predictiva":
                 aportes = m["beta"] * (pieza.x - self.x_media)
             else:
                 aportes = self.delta_evidencia(p, pieza.x, niveles=(1, 2, 3, 4))
-            por_cat = aportes.groupby([categoria_de(t) for t in aportes.index]).sum() / m["sd_y"]
-            out[p] = por_cat
+            por_cat = aportes.groupby([categoria_de(t) for t in aportes.index]).sum()
+            out[p] = (por_cat.map(lambda v, p=p: self.delta_pct(p, v)) if unidad == "pct" else por_cat / m["sd_y"])
         df = pd.DataFrame(out).reindex(list(CATEGORIAS)).fillna(0.0)
         return df
 
@@ -203,7 +254,8 @@ class Motor:
                     detalle = f"{x:g} ({'sobre p75' if x > q75 else 'bajo p25'} del histórico)"
                 filas.append({"pilar": p, "tag": t, "etiqueta": etiqueta(t), "estado": detalle,
                               "tipo": "Fortaleza" if favorable else "Alerta", "nivel": NIVELES_EVIDENCIA[int(f["nivel"])],
-                              "efecto": f["efecto"], "efecto_std": f["efecto_std"]})
+                              "efecto": f["efecto"], "efecto_std": f["efecto_std"],
+                              "efecto_pct": self.efecto_pct(p, t, f["efecto"]), "continuo": not binario})
         df = pd.DataFrame(filas)
         if df.empty:
             return df
@@ -216,8 +268,11 @@ class Motor:
         for p, m in self.modelos.items():
             d_pred = self._valor(p, nueva.x, nueva.c) - self._valor(p, pieza.x, pieza.c)
             d_ev = float(self.delta_evidencia(p, nueva.x, niveles).sum() - self.delta_evidencia(p, pieza.x, niveles).sum())
+            v0 = self._valor(p, pieza.x, pieza.c)
             filas.append({"pilar": p, "delta_predictivo": d_pred, "delta_evidencia": d_ev,
-                          "delta_predictivo_std": d_pred / m["sd_y"], "delta_evidencia_std": d_ev / m["sd_y"]})
+                          "delta_predictivo_std": d_pred / m["sd_y"], "delta_evidencia_std": d_ev / m["sd_y"],
+                          "delta_predictivo_pct": self.delta_pct(p, d_pred, v0),
+                          "delta_evidencia_pct": self.delta_pct(p, d_ev, v0)})
         return pd.DataFrame(filas).set_index("pilar")
 
     def _opciones(self, pieza: Pieza, campo: str) -> list:
@@ -278,7 +333,9 @@ class Motor:
             pasos.append({"paso": len(pasos) + 1, "campo": campo, "etiqueta": etiqueta(campo),
                           "categoria": categoria_de(campo), "desde": self._fmt(campo, actual.crudo.get(campo)),
                           "hacia": self._fmt(campo, valor), "puntaje": s,
-                          **{f"Δ {p}": imp.loc[p, "delta_evidencia" if lente == "evidencia" else "delta_predictivo"]
+                          **{f"Δ {p}": imp.loc[p, "delta_predictivo_pct" if lente == "predictiva" else
+                                                  ("delta_evidencia_pct" if lente == "evidencia" else
+                                                   ["delta_predictivo_pct", "delta_evidencia_pct"])].mean()
                              for p in imp.index}})
             usados.add(campo)
             actual = nueva
@@ -372,7 +429,7 @@ class Motor:
         dist = np.sqrt(((Zh - zp) ** 2).sum(axis=1))
         df = self.meta.copy()
         df["distancia"] = dist
-        df = pd.concat([df, self.kpis], axis=1)
+        df = pd.concat([df, self.percentiles_h], axis=1)
         if misma_marca:
             df = df[df["marca"] == pieza.validada.marca]
         df = df.sort_values("distancia").head(k)
@@ -401,7 +458,7 @@ class Motor:
         Zh = self._z(self.Xh).fillna(0)
         pca = PCA(n_components=2, random_state=0).fit(Zh)
         coords = pd.DataFrame(pca.transform(Zh), columns=["CP1", "CP2"])
-        coords = pd.concat([coords, self.meta, self.kpis], axis=1)
+        coords = pd.concat([coords, self.meta, self.percentiles_h], axis=1)
         cp = pca.transform(self._z(pieza.x).fillna(0).to_frame().T)[0]
         cargas = pd.DataFrame(pca.components_.T, index=Zh.columns, columns=["CP1", "CP2"])
         return coords, cp, cargas, pca.explained_variance_ratio_

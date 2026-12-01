@@ -5,9 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
-from .config import (COLOR_NEG, COLOR_NEUTRO, COLOR_POS, EJE, GRILLA, PILARES, SERIES, TINTA, TINTA_2)
+from .config import COLOR_NEG, COLOR_NEUTRO, COLOR_POS, EJE, GRILLA, SERIES, TINTA, TINTA_2
 
 AZUL, NARANJA = SERIES[0], SERIES[1]
 DIVERGENTE = [[0.0, COLOR_NEG], [0.5, "#efefef"], [1.0, COLOR_POS]]
@@ -34,50 +33,41 @@ def _fmt(v: float, dec: int) -> str:
 
 # ---------------------------------------------------------------- Creatives KPIs
 def bullet_kpis(kpis: pd.DataFrame) -> go.Figure:
-    """Posición de cada Creatives KPI frente al histórico (una fila por pilar, con su propia escala)."""
+    """Posición de cada Creatives KPI frente al histórico CCU, en percentil Kantar (escala común 0 a 100)."""
     pilares = list(kpis.index)
-    fig = make_subplots(rows=len(pilares), cols=1, vertical_spacing=0.12, subplot_titles=pilares)
-    for i, p in enumerate(pilares, start=1):
-        k = kpis.loc[p]
-        dec = PILARES[p]["decimales"]
-        fig.add_trace(go.Bar(x=[k["p90_hist"] - k["p10_hist"]], y=[""], base=[k["p10_hist"]], orientation="h",
-                             marker_color="#e9e9e9", width=0.7, name="Rango histórico p10 a p90",
-                             showlegend=i == 1, hovertemplate=f"p10 {_fmt(k['p10_hist'], dec)} a p90 {_fmt(k['p90_hist'], dec)}<extra></extra>"),
-                      row=i, col=1)
-        fig.add_trace(go.Scatter(x=[k["li"], k["ls"]], y=["", ""], mode="lines", line=dict(color=AZUL, width=6),
-                                 opacity=0.35, name="Intervalo 80%", showlegend=i == 1,
-                                 hovertemplate=f"Intervalo 80%: {_fmt(k['li'], dec)} a {_fmt(k['ls'], dec)}<extra></extra>"),
-                      row=i, col=1)
-        fig.add_trace(go.Scatter(x=[k["p50_hist"]], y=[""], mode="markers", marker=dict(symbol="line-ns", size=18,
-                                 line=dict(width=2, color=TINTA_2)), name="Mediana histórica", showlegend=i == 1,
-                                 hovertemplate=f"Mediana histórica {_fmt(k['p50_hist'], dec)}<extra></extra>"), row=i, col=1)
-        if pd.notna(k["media_marca"]):
-            fig.add_trace(go.Scatter(x=[k["media_marca"]], y=[""], mode="markers", marker=dict(symbol="diamond", size=11,
-                                     color=NARANJA, line=dict(width=2, color="white")), name="Promedio de la marca",
-                                     showlegend=i == 1, hovertemplate=f"Promedio marca {_fmt(k['media_marca'], dec)}<extra></extra>"),
-                          row=i, col=1)
-        fig.add_trace(go.Scatter(x=[k["valor"]], y=[""], mode="markers", marker=dict(size=13, color=AZUL,
-                                 line=dict(width=2, color="white")), name="Creatives KPI", showlegend=i == 1,
-                                 hovertemplate=f"Creatives KPI {_fmt(k['valor'], dec)}<extra></extra>"), row=i, col=1)
-    for i, p in enumerate(pilares, start=1):
-        k = kpis.loc[p]
-        lo = min(k["p10_hist"], k["li"], k["valor"], k["media_marca"] if pd.notna(k["media_marca"]) else np.inf)
-        hi = max(k["p90_hist"], k["ls"], k["valor"], k["media_marca"] if pd.notna(k["media_marca"]) else -np.inf)
-        pad = (hi - lo) * 0.06
-        fig.update_xaxes(range=[lo - pad, hi + pad], row=i, col=1)
-    fig.update_yaxes(showticklabels=False, showgrid=False)
+    fig = go.Figure()
+    y = pilares
+    fig.add_trace(go.Bar(x=kpis["pct_p90_hist"] - kpis["pct_p10_hist"], y=y, base=kpis["pct_p10_hist"], orientation="h",
+                         marker_color="#e9e9e9", width=0.55, name="Rango histórico CCU (p10 a p90)",
+                         customdata=np.column_stack([kpis["pct_p10_hist"], kpis["pct_p90_hist"]]),
+                         hovertemplate="%{y}: piezas CCU entre %{customdata[0]:.0f} y %{customdata[1]:.0f}<extra></extra>"))
+    for i, p in enumerate(pilares):
+        fig.add_trace(go.Scatter(x=[kpis.loc[p, "pct_li"], kpis.loc[p, "pct_ls"]], y=[p, p], mode="lines",
+                                 line=dict(color=AZUL, width=6), opacity=0.35, name="Rango probable (80%)",
+                                 showlegend=i == 0, legendgroup="rango",
+                                 hovertemplate=f"Rango probable: {kpis.loc[p, 'pct_li']:.0f} a {kpis.loc[p, 'pct_ls']:.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=kpis["pct_p50_hist"], y=y, mode="markers", name="Mediana histórica CCU",
+                             marker=dict(symbol="line-ns", size=22, line=dict(width=2, color=TINTA_2)),
+                             hovertemplate="%{y}: mediana CCU %{x:.0f}<extra></extra>"))
+    if kpis["pct_media_marca"].notna().any():
+        fig.add_trace(go.Scatter(x=kpis["pct_media_marca"], y=y, mode="markers", name="Promedio de la marca",
+                                 marker=dict(symbol="diamond", size=11, color=NARANJA, line=dict(width=2, color="white")),
+                                 hovertemplate="%{y}: promedio marca %{x:.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=kpis["pct"], y=y, mode="markers+text", name="Creatives KPI", text=kpis["pct"].round(0).astype(int),
+                             textposition="top center", textfont=dict(color=AZUL, size=12),
+                             marker=dict(size=14, color=AZUL, line=dict(width=2, color="white")),
+                             hovertemplate="%{y}: Creatives KPI %{x:.0f}<extra></extra>"))
+    fig.add_vline(x=50, line=dict(color=EJE, width=1, dash="dot"))
+    fig.update_xaxes(range=[0, 100], title="Percentil Kantar", dtick=10)
+    fig.update_yaxes(autorange="reversed", showgrid=False)
     fig.update_layout(barmode="overlay")
-    for anot in fig.layout.annotations:
-        anot.update(x=0, xanchor="left", font=dict(size=12, color=TINTA))
-    fig = estilo(fig, alto=110 * len(pilares) + 90)
-    fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.06, xanchor="left", x=0),
-                      margin=dict(t=30, b=60))
+    fig = estilo(fig, alto=380)
+    fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0), margin=dict(t=20, b=90))
     return fig
 
 
 def distribucion_pilar(p: str, valor: float, muestras: np.ndarray, historico: pd.Series) -> go.Figure:
-    lo, hi = float(min(historico.min(), muestras.min())), float(max(historico.max(), muestras.max()))
-    bins = dict(start=lo, end=hi, size=(hi - lo) / 28 if hi > lo else 1)
+    bins = dict(start=0, end=100, size=5)
     fig = go.Figure()
     fig.add_trace(go.Histogram(x=historico, histnorm="probability density", name="Histórico CCU",
                                marker_color=COLOR_NEUTRO, opacity=0.8, xbins=bins,
@@ -86,36 +76,25 @@ def distribucion_pilar(p: str, valor: float, muestras: np.ndarray, historico: pd
                                marker_color=AZUL, opacity=0.55, xbins=bins, hovertemplate="%{x}<extra>Pieza</extra>"))
     fig.add_vline(x=valor, line=dict(color=AZUL, width=2))
     fig.update_layout(barmode="overlay", bargap=0.04)
-    fig.update_xaxes(title=f"{p} ({PILARES[p]['unidad']})")
+    fig.update_xaxes(title=f"{p}: percentil Kantar", range=[0, 100])
     fig.update_yaxes(title="Densidad", showticklabels=False)
     return estilo(fig, alto=320)
 
 
-def waterfall(p: str, base: float, contexto: float, aportes: pd.Series, etiquetas: dict, top: int = 8) -> go.Figure:
-    dec = PILARES[p]["decimales"] + 1
-    orden = aportes.reindex(aportes.abs().sort_values(ascending=False).index)
-    principales, resto = orden.head(top), orden.iloc[top:].sum()
-    x = ["Pieza promedio", "Marca y contexto"] + [etiquetas.get(t, t) for t in principales.index]
-    y = [base, contexto] + list(principales.values)
-    medidas = ["absolute", "relative"] + ["relative"] * len(principales)
-    if abs(resto) > 1e-9:
-        x.append("Otros tags")
-        y.append(resto)
-        medidas.append("relative")
-    x.append("Creatives KPI")
-    y.append(0)
-    medidas.append("total")
+def waterfall(p: str, pasos: list[tuple[str, float, str]]) -> go.Figure:
+    """Cascada en puntos de percentil Kantar (pasos calculados por Motor.contribuciones_pct)."""
+    x = [n for n, _, _ in pasos]
+    y = [0 if m == "total" else v for _, v, m in pasos]
+    medidas = [m for _, _, m in pasos]
+    texto = [(_fmt(v, 0) if m != "relative" else ("+" if v >= 0 else "") + _fmt(v, 1)) for _, v, m in pasos]
     fig = go.Figure(go.Waterfall(
-        orientation="v", measure=medidas, x=x, y=y,
+        orientation="v", measure=medidas, x=x, y=y, text=texto, textposition="outside",
         increasing=dict(marker=dict(color=COLOR_POS)), decreasing=dict(marker=dict(color=COLOR_NEG)),
         totals=dict(marker=dict(color="#5a5a5a")), connector=dict(line=dict(color=EJE, width=1)),
-        text=[_fmt(v, dec) if m != "total" else "" for v, m in zip(y, medidas)], textposition="outside",
-        hovertemplate="%{x}: %{y}<extra></extra>"))
-    lo = min(base + min(0, contexto) + aportes.clip(upper=0).sum(), base) * 0.995
-    hi = max(base + max(0, contexto) + aportes.clip(lower=0).sum(), base) * 1.005
-    fig.update_yaxes(range=[lo, hi], title=f"{p} ({PILARES[p]['unidad']})")
+        hovertemplate="%{x}: %{y:.1f}<extra></extra>"))
+    fig.update_yaxes(range=[0, 105], title=f"{p}: percentil Kantar")
     fig.update_xaxes(tickangle=-30)
-    return estilo(fig, alto=420, leyenda=False)
+    return estilo(fig, alto=430, leyenda=False)
 
 
 def barras_evidencia(df: pd.DataFrame, titulo_x: str) -> go.Figure:
@@ -155,12 +134,12 @@ def radar_categorias(df: pd.DataFrame) -> go.Figure:
 
 
 def heatmap_categorias(df: pd.DataFrame) -> go.Figure:
-    lim = max(0.25, float(np.nanmax(np.abs(df.values))))
-    texto = [[("+" if v > 0 else "") + _fmt(v, 2) if abs(v) > 0.005 else "" for v in fila] for fila in df.values]
+    lim = max(5.0, float(np.nanmax(np.abs(df.values))))
+    texto = [[("+" if v > 0 else "") + _fmt(v, 1) if abs(v) >= 0.05 else "" for v in fila] for fila in df.values]
     fig = go.Figure(go.Heatmap(z=df.values, x=list(df.columns), y=list(df.index), colorscale=DIVERGENTE, zmid=0,
                                zmin=-lim, zmax=lim, text=texto, texttemplate="%{text}", xgap=2, ygap=2,
-                               colorbar=dict(title=dict(text="DE", side="right"), thickness=10),
-                               hovertemplate="%{y} en %{x}: %{z:.2f} DE<extra></extra>"))
+                               colorbar=dict(title=dict(text="Puntos de percentil", side="right"), thickness=10),
+                               hovertemplate="%{y} en %{x}: %{z:+.1f} puntos de percentil<extra></extra>"))
     fig.update_yaxes(autorange="reversed", showgrid=False)
     fig.update_xaxes(side="top", showgrid=False)
     return estilo(fig, alto=380, leyenda=False)
@@ -245,12 +224,12 @@ def linea_tiempo(crudo: dict, duracion: float) -> go.Figure:
 # ---------------------------------------------------------------- simulación y plan
 def barras_simulacion(imp: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=imp.index, y=imp["delta_predictivo_std"], name="Lente predictiva", marker_color=AZUL,
-                         hovertemplate="%{x}: %{y:+.2f} DE<extra>Predictiva</extra>"))
-    fig.add_trace(go.Bar(x=imp.index, y=imp["delta_evidencia_std"], name="Lente de evidencia", marker_color=NARANJA,
-                         hovertemplate="%{x}: %{y:+.2f} DE<extra>Evidencia</extra>"))
+    fig.add_trace(go.Bar(x=imp.index, y=imp["delta_predictivo_pct"], name="Lente predictiva", marker_color=AZUL,
+                         hovertemplate="%{x}: %{y:+.1f} puntos<extra>Predictiva</extra>"))
+    fig.add_trace(go.Bar(x=imp.index, y=imp["delta_evidencia_pct"], name="Lente de evidencia", marker_color=NARANJA,
+                         hovertemplate="%{x}: %{y:+.1f} puntos<extra>Evidencia</extra>"))
     fig.add_hline(y=0, line=dict(color=EJE, width=1))
-    fig.update_yaxes(title="Cambio esperado (desviaciones estándar del pilar)")
+    fig.update_yaxes(title="Cambio esperado (puntos de percentil Kantar)")
     fig.update_layout(barmode="group", bargap=0.35, bargroupgap=0.08)
     return estilo(fig, alto=360)
 
@@ -278,9 +257,9 @@ def mapa_pca(coords: pd.DataFrame, cp: np.ndarray, kpi: str, var: np.ndarray, et
     fig.add_trace(go.Scatter(
         x=d["CP1"], y=d["CP2"], mode="markers", name="Piezas históricas",
         marker=dict(size=9, color=d[kpi], colorscale=SECUENCIAL, showscale=True, line=dict(width=1, color="white"),
-                    colorbar=dict(title=dict(text=kpi, side="right"), thickness=10)),
-        customdata=np.column_stack([d["ad_name"], d["marca"], d[kpi]]),
-        hovertemplate="%{customdata[0]}<br>%{customdata[1]}<br>" + kpi + ": %{customdata[2]}<extra></extra>"))
+                    colorbar=dict(title=dict(text=f"{kpi} (percentil)", side="right"), thickness=10)),
+        customdata=np.column_stack([d["ad_name"], d["marca"], d[kpi].round(0).astype(int)]),
+        hovertemplate="%{customdata[0]}<br>%{customdata[1]}<br>" + kpi + " (percentil): %{customdata[2]}<extra></extra>"))
     fig.add_trace(go.Scatter(x=[cp[0]], y=[cp[1]], mode="markers+text", name="Pieza analizada", text=["Pieza"],
                              textposition="top center", marker=dict(symbol="star", size=20, color=NARANJA,
                                                                      line=dict(width=1.5, color=TINTA)),

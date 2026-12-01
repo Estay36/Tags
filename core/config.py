@@ -4,19 +4,19 @@ from __future__ import annotations
 
 PILARES: dict[str, dict] = {
     "Impact": {
-        "descripcion": "Capacidad de la pieza de generar recuerdo de marca (puntaje Impact Kantar, índice en torno a 100).",
+        "descripcion": "Capacidad de la pieza de generar recuerdo de marca.",
         "unidad": "pts", "decimales": 1, "rango": (60.0, 140.0),
     },
     "Power": {
-        "descripcion": "Potencial de la pieza para construir marca en el largo plazo (índice Power Kantar, 0 a 100).",
+        "descripcion": "Potencial de la pieza para construir marca en el largo plazo.",
         "unidad": "pts", "decimales": 0, "rango": (0.0, 100.0),
     },
     "Message": {
-        "descripcion": "Comunicación de los mensajes clave (promedio de los Message Check MS).",
+        "descripcion": "Comunicación de los mensajes clave (promedio de los Message Check).",
         "unidad": "MS", "decimales": 2, "rango": (1.0, 5.0),
     },
     "Persuasion": {
-        "descripcion": "Intención de compra generada por la pieza (Persuasion MS).",
+        "descripcion": "Intención de compra generada por la pieza.",
         "unidad": "MS", "decimales": 2, "rango": (1.0, 5.0),
     },
 }
